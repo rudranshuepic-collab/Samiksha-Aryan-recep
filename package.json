@@ -1,0 +1,8 @@
+{
+  "name": "samiksha-aryan-reception",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Reception invitation and RSVP for Samiksha & Aryan",
+  "engines": { "node": ">=18" },
+  "dependencies": { "nodemailer": "^6.9.16" }
+}
