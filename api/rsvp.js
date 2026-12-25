@@ -1,16 +1,19 @@
 /*
  * Reception RSVP endpoint (Vercel serverless function).
  * POST /api/rsvp  { name, email, guests, guestNames[], website }
- * Emails every RSVP to RSVP_TO and a confirmation copy to the guest.
+ * Saves every RSVP to the project's private Vercel Blob store (backup, never lost),
+ * emails it to RSVP_TO, and sends the guest a confirmation copy.
  *
  * Environment variables (set in Vercel > Project > Settings > Environment Variables):
  *   GMAIL_USER          Gmail address that sends the emails (e.g. someone@gmail.com)
  *   GMAIL_APP_PASSWORD  16-character Google App Password for that Gmail (not the normal password)
  *   RSVP_TO             Where RSVPs are delivered (comma-separate for several addresses)
+ *   BLOB_READ_WRITE_TOKEN  set automatically when the Blob store is connected
  *   GUEST_COPY          optional, "false" to stop sending guests a confirmation
  *   MAIL_TRANSPORT      dev only: "json" prints emails instead of sending
  */
 const nodemailer = require('nodemailer');
+const { put } = require('@vercel/blob');
 
 const EVENT = {
   couple: 'Samiksha & Aryan',
@@ -106,26 +109,46 @@ module.exports = async function handler(req, res) {
   const r = v.value;
 
   const dev = process.env.MAIL_TRANSPORT === 'json';
+  const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+  const record = { receivedAt: new Date().toISOString(), receivedIST: when, name: r.name, guests: r.guests, guestNames: r.guestNames, email: r.email };
+
+  // 1) backup: save to private Blob storage
+  let saved = false;
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    try {
+      const slug = r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'guest';
+      await put('rsvps/' + record.receivedAt.replace(/[:.]/g, '-') + '-' + slug + '.json', JSON.stringify(record, null, 2),
+        { access: 'private', contentType: 'application/json', addRandomSuffix: true });
+      saved = true;
+    } catch (err) {
+      console.error('RSVP backup save failed:', err && err.message);
+    }
+  }
+
+  // 2) email the host
   const from = process.env.GMAIL_USER;
   const to = process.env.RSVP_TO;
-  if (!dev && (!from || !process.env.GMAIL_APP_PASSWORD || !to)) {
-    console.error('RSVP not sent: GMAIL_USER, GMAIL_APP_PASSWORD or RSVP_TO is missing');
-    return res.status(500).json({ ok: false });
-  }
-
-  const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
-  const mailer = transport();
+  const mailReady = dev || (from && process.env.GMAIL_APP_PASSWORD && to);
+  let emailed = false;
+  const mailer = mailReady ? transport() : null;
   const sender = `"${EVENT.couple} RSVP" <${from || 'dev@example.com'}>`;
-  try {
-    const h = hostEmail(r, when);
-    const sent = await mailer.sendMail({ from: sender, to: to || 'host@example.com', replyTo: r.email, subject: h.subject, html: h.html, text: h.text });
-    if (dev) console.log('HOST_MAIL ' + sent.message);
-  } catch (err) {
-    console.error('RSVP email failed:', err && err.message);
-    return res.status(502).json({ ok: false });
+  if (mailReady) {
+    try {
+      const h = hostEmail(r, when);
+      const sent = await mailer.sendMail({ from: sender, to: to || 'host@example.com', replyTo: r.email, subject: h.subject, html: h.html, text: h.text });
+      if (dev) console.log('HOST_MAIL ' + sent.message);
+      emailed = true;
+    } catch (err) {
+      console.error('RSVP email failed:', err && err.message);
+    }
+  } else {
+    console.error('RSVP email skipped: GMAIL_USER, GMAIL_APP_PASSWORD or RSVP_TO is missing');
   }
 
-  if (process.env.GUEST_COPY !== 'false') {
+  if (!saved && !emailed) return res.status(502).json({ ok: false });
+
+  // 3) confirmation to the guest (best effort)
+  if (emailed && process.env.GUEST_COPY !== 'false') {
     try {
       const g = guestEmail(r);
       const sent = await mailer.sendMail({ from: sender, to: r.email, subject: g.subject, html: g.html, text: g.text });

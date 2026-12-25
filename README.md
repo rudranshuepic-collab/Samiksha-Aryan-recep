@@ -1,12 +1,14 @@
 # Samiksha & Aryan · Reception site
 
 Invitation page plus our own RSVP handler. No Netlify Forms or outside form services.
-Every RSVP is emailed to `RSVP_TO`, and the guest gets a confirmation email.
+Every RSVP is saved to the project's private Vercel Blob store (a backup that is never lost), emailed to `RSVP_TO`, and the guest gets a confirmation email.
+If email isn't set up yet, or Gmail fails, the RSVP is still saved and the guest still sees the thank-you.
 
 ## Files
 - `index.html`: the invitation and RSVP page
 - `api/rsvp.js`: the RSVP handler (a Vercel serverless function). It checks every field, blocks bots and spam bursts, then sends the emails.
-- `package.json`: one dependency (nodemailer)
+- `scripts/export-rsvps.js`: downloads every saved RSVP into `rsvps.csv`
+- `package.json`: dependencies (nodemailer, @vercel/blob)
 - `vercel.json`: security headers
 
 ## One-time setup
@@ -23,6 +25,7 @@ Go to Project → Settings → Environment Variables and add:
 | `GMAIL_USER` | the Gmail address that sends, e.g. `someone@gmail.com` |
 | `GMAIL_APP_PASSWORD` | the 16-character app password |
 | `RSVP_TO` | the email that receives RSVPs (comma-separate for more than one) |
+| `BLOB_READ_WRITE_TOKEN` | added automatically by the connected Blob store `reception-rsvps` |
 | `GUEST_COPY` | optional: `false` turns off the guest confirmation email |
 
 After adding or changing these, redeploy (Deployments → ⋯ → Redeploy).
@@ -34,3 +37,7 @@ If it shows "didn't go through", check Vercel → the project → Logs for `/api
 ## Changing details
 - Date and countdown time: `WEDDING_DATE` and `MUHURAT_IST` near the bottom of `index.html` (the time is in India time).
 - Max guests: `MAX_GUESTS` in both `index.html` and `api/rsvp.js`.
+
+## Seeing all RSVPs
+- In the browser: Vercel → draxion → samiksha-aryan-recep → **Storage** → `reception-rsvps` → folder `rsvps/` (one file per RSVP, private, only visible to the account).
+- As a spreadsheet: `vercel env pull .env.local && node --env-file=.env.local scripts/export-rsvps.js` writes `rsvps.csv`.
