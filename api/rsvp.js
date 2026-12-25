@@ -5,6 +5,10 @@
  * emails it to RSVP_TO, and sends the guest a confirmation copy.
  *
  * Environment variables (set in Vercel > Project > Settings > Environment Variables):
+ * Email can go out through EITHER of these (Brevo wins if both are set):
+ *   BREVO_API_KEY       Brevo (brevo.com) API key, free 300 emails/day
+ *   SENDER_EMAIL        the sender address verified in Brevo (e.g. someone@gmail.com)
+ * or Gmail:
  *   GMAIL_USER          Gmail address that sends the emails (e.g. someone@gmail.com)
  *   GMAIL_APP_PASSWORD  16-character Google App Password for that Gmail (not the normal password)
  *   RSVP_TO             Where RSVPs are delivered (comma-separate for several addresses)
@@ -53,6 +57,26 @@ function validate(body) {
 
 function transport() {
   if (process.env.MAIL_TRANSPORT === 'json') return nodemailer.createTransport({ jsonTransport: true });
+  if (process.env.BREVO_API_KEY) {
+    const url = process.env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email';
+    const addr = (a) => (Array.isArray(a) ? a : String(a).split(',')).map((e) => ({ email: String(e).trim() })).filter((e) => e.email);
+    return {
+      async sendMail(m) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'api-key': process.env.BREVO_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            sender: { name: EVENT.couple + ' RSVP', email: process.env.SENDER_EMAIL },
+            to: addr(m.to),
+            replyTo: m.replyTo ? { email: m.replyTo } : undefined,
+            subject: m.subject, htmlContent: m.html, textContent: m.text,
+          }),
+        });
+        if (!res.ok) throw new Error('Brevo ' + res.status + ' ' + (await res.text()).slice(0, 200));
+        return { message: 'brevo' };
+      },
+    };
+  }
   return nodemailer.createTransport({
     service: 'gmail',
     auth: { user: process.env.GMAIL_USER, pass: (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '') },
@@ -126,9 +150,10 @@ module.exports = async function handler(req, res) {
   }
 
   // 2) email the host
-  const from = process.env.GMAIL_USER;
+  const brevo = !!(process.env.BREVO_API_KEY && process.env.SENDER_EMAIL);
+  const from = brevo ? process.env.SENDER_EMAIL : process.env.GMAIL_USER;
   const to = process.env.RSVP_TO;
-  const mailReady = dev || (from && process.env.GMAIL_APP_PASSWORD && to);
+  const mailReady = dev || (to && (brevo || (from && process.env.GMAIL_APP_PASSWORD)));
   let emailed = false;
   const mailer = mailReady ? transport() : null;
   const sender = `"${EVENT.couple} RSVP" <${from || 'dev@example.com'}>`;
@@ -142,7 +167,7 @@ module.exports = async function handler(req, res) {
       console.error('RSVP email failed:', err && err.message);
     }
   } else {
-    console.error('RSVP email skipped: GMAIL_USER, GMAIL_APP_PASSWORD or RSVP_TO is missing');
+    console.error('RSVP email skipped: set RSVP_TO plus BREVO_API_KEY + SENDER_EMAIL (or GMAIL_USER + GMAIL_APP_PASSWORD)');
   }
 
   if (!saved && !emailed) return res.status(502).json({ ok: false });

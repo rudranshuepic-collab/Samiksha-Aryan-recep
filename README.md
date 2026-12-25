@@ -13,7 +13,11 @@ If email isn't set up yet, or Gmail fails, the RSVP is still saved and the guest
 
 ## One-time setup
 
-### 1. Gmail App Password (for the Gmail account that sends the emails)
+### 1. Email sender: pick ONE
+
+**Option A: Brevo (easiest, no app password).** Sign up free at brevo.com, verify your sender email (one click), then go to SMTP & API → API Keys → Generate. Set `BREVO_API_KEY` and `SENDER_EMAIL`.
+
+**Option B: Gmail App Password**
 1. The account needs 2-Step Verification on: myaccount.google.com → Security.
 2. Go to myaccount.google.com/apppasswords, create one named "RSVP", and copy the 16-character code.
 
@@ -22,6 +26,8 @@ Go to Project → Settings → Environment Variables and add:
 
 | Name | Value |
 |---|---|
+| `BREVO_API_KEY` | (option A) Brevo API key |
+| `SENDER_EMAIL` | (option A) the sender email you verified in Brevo |
 | `GMAIL_USER` | the Gmail address that sends, e.g. `someone@gmail.com` |
 | `GMAIL_APP_PASSWORD` | the 16-character app password |
 | `RSVP_TO` | the email that receives RSVPs (comma-separate for more than one) |
